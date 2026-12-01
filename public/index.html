@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Suivi de commande</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 40rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      label {
+        display: block;
+        margin: 0.5rem 0;
+      }
+      button {
+        margin-right: 0.5rem;
+      }
+      #statut {
+        font-size: 1.5rem;
+        font-weight: bold;
+      }
+      #connexion {
+        color: #666;
+      }
+      .erreur {
+        color: #b00020;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Suivi de commande</h1>
+
+    <section id="accueil">
+      <h2>Nouvelle commande</h2>
+      <form id="nouvelle">
+        <label
+          >Client
+          <select id="client"></select
+        ></label>
+        <label
+          >Produit
+          <select id="produit"></select
+        ></label>
+        <label
+          >Quantité <input id="quantite" type="number" min="1" value="1"
+        /></label>
+        <button>Commander</button>
+      </form>
+      <p id="erreurCreation" class="erreur"></p>
+
+      <h2>Commandes existantes</h2>
+      <ul id="commandes"></ul>
+    </section>
+
+    <section id="suivi" hidden>
+      <h2 id="titre"></h2>
+      <p id="detail"></p>
+      <p>Statut : <span id="statut"></span></p>
+      <p id="connexion"></p>
+
+      <p>
+        <button data-status="shipped" disabled>Expédier</button>
+        <button data-status="delivered" disabled>Livrer</button>
+        <button data-status="cancelled" disabled>Annuler</button>
+      </p>
+      <p id="erreurStatut" class="erreur"></p>
+      <p><a href="/">Retour aux commandes</a></p>
+
+      <h3>Événements reçus</h3>
+      <ul id="journal"></ul>
+    </section>
+
+    <script>
+      const libelles = {
+        preparing: "En préparation",
+        shipped: "Expédiée",
+        delivered: "Livrée",
+        cancelled: "Annulée",
+      };
+      const transitions = {
+        preparing: ["shipped", "cancelled"],
+        shipped: ["delivered"],
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const id = new URLSearchParams(location.search).get("id");
+
+      const lire = (url) => fetch(url).then((res) => res.json());
+      const envoyer = (method, url, body) =>
+        fetch(url, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      async function accueil() {
+        const [users, products, orders] = await Promise.all([
+          lire("/users"),
+          lire("/products"),
+          lire("/orders"),
+        ]);
+        for (const u of users) $("client").add(new Option(u.name, u.id));
+        for (const p of products)
+          $("produit").add(new Option(`${p.name} (stock : ${p.stock})`, p.id));
+
+        for (const o of orders.reverse()) {
+          const produit = products.find((p) => p.id === o.productId);
+          const client = users.find((u) => u.id === o.userId);
+          const li = document.createElement("li");
+          const lien = document.createElement("a");
+          lien.href = `/?id=${o.id}`;
+          lien.textContent = "Suivre";
+          li.append(
+            `n°${o.id} · ${o.quantity} × ${produit?.name} · ${client?.name} · ${libelles[o.status]} · `,
+            lien,
+          );
+          $("commandes").append(li);
+        }
+        if (orders.length === 0)
+          $("commandes").textContent = "Aucune commande.";
+      }
+
+      $("nouvelle").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await envoyer("POST", "/orders", {
+          userId: Number($("client").value),
+          productId: Number($("produit").value),
+          quantity: Number($("quantite").value),
+        });
+        const data = await res.json();
+        if (res.ok) location.href = `/?id=${data.id}`;
+        else $("erreurCreation").textContent = `${res.status} : ${data.error}`;
+      };
+
+      function afficher(order) {
+        $("titre").textContent = `Commande n°${order.id}`;
+        $("statut").textContent = libelles[order.status];
+        for (const bouton of document.querySelectorAll("button[data-status]"))
+          bouton.disabled = !(transitions[order.status] ?? []).includes(
+            bouton.dataset.status,
+          );
+      }
+
+      async function charger() {
+        const res = await fetch(`/orders/${id}`);
+        if (!res.ok) return;
+        const order = await res.json();
+        afficher(order);
+        const produit = (await lire("/products")).find(
+          (p) => p.id === order.productId,
+        );
+        $("detail").textContent =
+          `${order.quantity} × ${produit?.name}, ` +
+          `passée le ${new Date(order.createdAt).toLocaleString("fr-FR")}`;
+      }
+
+      for (const bouton of document.querySelectorAll("button[data-status]")) {
+        bouton.onclick = async () => {
+          $("erreurStatut").textContent = "";
+          const res = await envoyer("PATCH", `/orders/${id}`, {
+            status: bouton.dataset.status,
+          });
+          if (!res.ok)
+            $("erreurStatut").textContent =
+              `${res.status} : ${(await res.json()).error}`;
+        };
+      }
+
+      if (id) {
+        $("accueil").hidden = true;
+        $("suivi").hidden = false;
+
+        const source = new EventSource(`/orders/${id}/events`);
+
+        source.onopen = () => {
+          $("connexion").textContent = "Connecté, mise à jour en direct";
+          charger();
+        };
+        source.onerror = () => {
+          $("connexion").textContent =
+            source.readyState === EventSource.CLOSED
+              ? `Commande n°${id} introuvable`
+              : "Connexion perdue, reconnexion…";
+        };
+
+        for (const evenement of ["order-status", "order-cancelled"]) {
+          source.addEventListener(evenement, (e) => {
+            const order = JSON.parse(e.data);
+            afficher(order);
+            const li = document.createElement("li");
+            li.textContent = `${new Date().toLocaleTimeString("fr-FR")} · ${evenement} → ${libelles[order.status]}`;
+            $("journal").prepend(li);
+          });
+        }
+      } else {
+        accueil();
+      }
+    </script>
+  </body>
+</html>

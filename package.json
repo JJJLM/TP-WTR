@@ -1,7 +1,6 @@
 {
   "name": "tp-wtr",
   "version": "1.0.0",
-  "description": "Suivi de commandes en direct avec Server-Sent Events",
   "type": "module",
   "main": "dist/server.js",
   "scripts": {

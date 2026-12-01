@@ -16,7 +16,6 @@ export const router = Router();
 const entierPositif = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
 
-// Flux SSE de toutes les commandes et du stock
 router.get("/events", (req, res) => ouvrirFlux(req, res));
 
 router.get("/users", async (_req, res) => {
@@ -32,12 +31,13 @@ router.get("/orders", async (_req, res) => {
 });
 
 router.get("/orders/:id", async (req, res) => {
-  const order = (await lireOrders()).find((o) => o.id === Number(req.params.id));
+  const order = (await lireOrders()).find(
+    (o) => o.id === Number(req.params.id),
+  );
   if (!order) return res.status(404).json({ error: "Commande introuvable" });
   res.json(order);
 });
 
-// Flux SSE d'une seule commande, pour la page de suivi
 router.get("/orders/:id/events", async (req, res) => {
   const id = Number(req.params.id);
   if (!(await lireOrders()).some((o) => o.id === id))
@@ -48,8 +48,14 @@ router.get("/orders/:id/events", async (req, res) => {
 router.post("/orders", async (req, res) => {
   const body: unknown = req.body;
   const { userId, productId, quantity } =
-    typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-  if (!entierPositif(userId) || !entierPositif(productId) || !entierPositif(quantity))
+    typeof body === "object" && body !== null
+      ? (body as Record<string, unknown>)
+      : {};
+  if (
+    !entierPositif(userId) ||
+    !entierPositif(productId) ||
+    !entierPositif(quantity)
+  )
     return res.status(400).json({
       error: "userId, productId et quantity doivent être des entiers positifs",
     });
@@ -65,7 +71,9 @@ router.post("/orders", async (req, res) => {
     const product = products.find((p) => p.id === productId);
     if (!product) return res.status(422).json({ error: "Produit introuvable" });
     if (product.stock < quantity)
-      return res.status(409).json({ error: `Stock insuffisant (${product.stock} disponible)` });
+      return res
+        .status(409)
+        .json({ error: `Stock insuffisant (${product.stock} disponible)` });
 
     const order: Order = {
       id: Math.max(0, ...orders.map((o) => o.id)) + 1,
@@ -85,8 +93,6 @@ router.post("/orders", async (req, res) => {
   });
 });
 
-// Transitions autorisées : un statut à la fois, sans retour en arrière,
-// et annulation possible uniquement en préparation.
 const transitions: Record<Status, Status[]> = {
   preparing: ["shipped", "cancelled"],
   shipped: ["delivered"],
@@ -100,7 +106,9 @@ const estStatus = (v: unknown): v is Status =>
 router.patch("/orders/:id", async (req, res) => {
   const body: unknown = req.body;
   const { status } =
-    typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+    typeof body === "object" && body !== null
+      ? (body as Record<string, unknown>)
+      : {};
   if (!estStatus(status))
     return res.status(400).json({
       error: "status doit valoir preparing, shipped, delivered ou cancelled",
@@ -127,7 +135,10 @@ router.patch("/orders/:id", async (req, res) => {
     order.status = status;
     await ecrireOrders(orders);
     res.json(order);
-    diffuserCommande(status === "cancelled" ? "order-cancelled" : "order-status", order);
+    diffuserCommande(
+      status === "cancelled" ? "order-cancelled" : "order-status",
+      order,
+    );
     if (status === "shipped") planifierLivraison(order.id);
   });
 });
