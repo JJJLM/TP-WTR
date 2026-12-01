@@ -7,6 +7,7 @@ import {
   lireProducts,
   lireUsers,
 } from "./db.js";
+import { planifierLivraison } from "./livraison.js";
 import { diffuserCommande, diffuserStock, ouvrirFlux } from "./sse.js";
 import type { Order, Status } from "./types.js";
 
@@ -34,6 +35,14 @@ router.get("/orders/:id", async (req, res) => {
   const order = (await lireOrders()).find((o) => o.id === Number(req.params.id));
   if (!order) return res.status(404).json({ error: "Commande introuvable" });
   res.json(order);
+});
+
+// Flux SSE d'une seule commande, pour la page de suivi
+router.get("/orders/:id/events", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!(await lireOrders()).some((o) => o.id === id))
+    return res.status(404).json({ error: "Commande introuvable" });
+  ouvrirFlux(req, res, id);
 });
 
 router.post("/orders", async (req, res) => {
@@ -119,5 +128,6 @@ router.patch("/orders/:id", async (req, res) => {
     await ecrireOrders(orders);
     res.json(order);
     diffuserCommande(status === "cancelled" ? "order-cancelled" : "order-status", order);
+    if (status === "shipped") planifierLivraison(order.id);
   });
 });
